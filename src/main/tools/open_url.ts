@@ -1,6 +1,7 @@
 import { shell } from 'electron'
 import { z } from 'zod'
 import { defineTool, ToolError } from './types'
+import { isSafeArg, runFile } from './exec'
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
 
@@ -28,21 +29,38 @@ export const schema = z.object({
       }
       return url.href
     })
-    .describe('URL http atau https, mis. "https://github.com".')
+    .describe('URL http atau https, mis. "https://github.com".'),
+  browser: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine(isSafeArg, 'Nama browser tidak boleh diawali "-" atau berisi karakter kontrol.')
+    .optional()
+    .describe(
+      'Nama aplikasi browser macOS, mis. "Google Chrome" atau "Safari". Kosongkan untuk browser pilihan pengguna atau default sistem.'
+    )
 })
-
-export async function handler({ url }: z.output<typeof schema>): Promise<string> {
-  try {
-    await shell.openExternal(url)
-  } catch {
-    throw new ToolError(`Gagal membuka ${url}.`)
-  }
-  return `Membuka ${url}.`
-}
 
 export const openUrl = defineTool({
   name: 'open_url',
-  description: 'Membuka URL http/https di browser default.',
+  description: 'Membuka URL http/https di browser (browser tertentu bila disebutkan).',
   schema,
-  handler
+  handler: async ({ url, browser }, ctx) => {
+    const chosen = browser ?? (ctx.store.getPreferences().favoriteBrowser || undefined)
+    if (chosen) {
+      try {
+        await runFile('open', ['-a', chosen, url])
+      } catch {
+        throw new ToolError(`Gagal membuka ${url} di ${chosen}. Pastikan aplikasinya terpasang.`)
+      }
+      return `Membuka ${url} di ${chosen}.`
+    }
+    try {
+      await shell.openExternal(url)
+    } catch {
+      throw new ToolError(`Gagal membuka ${url}.`)
+    }
+    return `Membuka ${url}.`
+  }
 })

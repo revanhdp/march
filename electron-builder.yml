@@ -1,5 +1,5 @@
-appId: com.electron.app
-productName: march
+appId: com.jarvis.desktop
+productName: Jarvis
 directories:
   buildResources: build
 files:
@@ -12,22 +12,30 @@ files:
 asarUnpack:
   - resources/**
 win:
-  executableName: march
+  executableName: jarvis
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+    LSUIElement: true
+    NSMicrophoneUsageDescription: Jarvis memakai mikrofon agar perintah suara Anda bisa diubah menjadi teks.
+    NSDocumentsFolderUsageDescription: Jarvis mencari dan membuka file di folder Documents sesuai perintah Anda.
+    NSDesktopFolderUsageDescription: Jarvis mencari dan membuka file di folder Desktop sesuai perintah Anda.
+    NSAppleEventsUsageDescription: Jarvis mengirim perintah ke aplikasi lain, misalnya menutup aplikasi atau mengatur volume.
   notarize: false
 dmg:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: ${productName}-${version}-${arch}.${ext}
 linux:
   target:
     - AppImage

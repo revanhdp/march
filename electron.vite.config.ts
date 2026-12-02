@@ -4,7 +4,12 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: {
+      // electron-store is ESM-only while the main bundle is CommonJS, so bundle it.
+      externalizeDeps: { exclude: ['electron-store'] }
+    }
+  },
   preload: {},
   renderer: {
     resolve: {

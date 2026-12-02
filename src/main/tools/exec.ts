@@ -9,6 +9,12 @@ export interface ExecResult {
   stderr: string
 }
 
+export interface RunOptions {
+  timeoutMs?: number
+  /** Written to the process's stdin (used to pass text without putting it in argv). */
+  input?: string
+}
+
 /**
  * Runs a binary with an argument array. Never goes through a shell.
  * Rejects with the original error (which carries `stderr`) on non-zero exit.
@@ -16,13 +22,13 @@ export interface ExecResult {
 export function runFile(
   file: string,
   args: readonly string[],
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  options: RunOptions = {}
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       file,
       args,
-      { shell: false, timeout: timeoutMs, windowsHide: true },
+      { shell: false, timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, windowsHide: true },
       (error, stdout, stderr) => {
         if (error) {
           reject(Object.assign(error, { stdout, stderr }))
@@ -31,6 +37,7 @@ export function runFile(
         resolve({ stdout, stderr })
       }
     )
+    if (options.input !== undefined) child?.stdin?.end(options.input)
   })
 }
 

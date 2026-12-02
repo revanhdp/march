@@ -1,96 +1,51 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, type IpcMainInvokeEvent } from 'electron'
-import { join } from 'node:path'
-import { optimizer, is } from '@electron-toolkit/utils'
-import { z } from 'zod'
-import { runCommand } from './ai/gemini'
+import { app, globalShortcut, session } from 'electron'
+import { optimizer } from '@electron-toolkit/utils'
+import { denyAllPending } from './confirm'
+import { registerIpc } from './ipc'
+import { stopSpeaking } from './speech'
+import { DEFAULT_HOTKEY, getSettings } from './store'
+import { createTray } from './tray'
+import { createOverlay, getOverlay, openSettings, showOverlay, toggleOverlay } from './windows'
 
-const TOGGLE_HOTKEY = 'CommandOrControl+Shift+Space'
-const WINDOW_WIDTH = 640
-const WINDOW_HEIGHT = 180
+let registeredHotkey: string | null = null
 
-const commandSchema = z.string().trim().min(1).max(2000)
-
-let overlay: BrowserWindow | null = null
-
-function createOverlay(): BrowserWindow {
-  const win = new BrowserWindow({
-    width: WINDOW_WIDTH,
-    height: WINDOW_HEIGHT,
-    show: false,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
-  })
-
-  // Appear above full-screen apps and on every Space.
-  win.setAlwaysOnTop(true, 'floating')
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-
-  win.on('blur', () => {
-    if (win.webContents.isDevToolsFocused()) return
-    win.hide()
-  })
-
-  // The overlay never opens other windows or navigates away.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (event) => event.preventDefault())
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+function tryRegister(accelerator: string): boolean {
+  try {
+    return globalShortcut.register(accelerator, toggleOverlay)
+  } catch {
+    return false // invalid accelerator
   }
-
-  return win
 }
 
-function showOverlay(): void {
-  if (!overlay) return
-  overlay.center()
-  overlay.show()
-  overlay.focus()
-  overlay.webContents.send('focus-input')
+/** Switches the global hotkey. Restores the previous one if the new one cannot be registered. */
+function applyHotkey(accelerator: string): boolean {
+  const previous = registeredHotkey
+  if (previous) globalShortcut.unregister(previous)
+  if (tryRegister(accelerator)) {
+    registeredHotkey = accelerator
+    return true
+  }
+  if (previous && tryRegister(previous)) registeredHotkey = previous
+  return false
 }
 
-function hideOverlay(): void {
-  if (!overlay?.isVisible()) return
-  overlay.hide()
-  // Return focus to the previously active app.
-  if (process.platform === 'darwin') app.hide()
-}
-
-function toggleOverlay(): void {
-  if (overlay?.isVisible() && overlay.isFocused()) hideOverlay()
-  else showOverlay()
-}
-
-function isFromOverlay(event: IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
-  return overlay !== null && event.sender === overlay.webContents
-}
-
-function registerIpc(): void {
-  ipcMain.handle('jarvis:run', async (event, rawText: unknown): Promise<string> => {
-    if (!isFromOverlay(event)) throw new Error('Unauthorized sender')
-    const parsed = commandSchema.safeParse(rawText)
-    if (!parsed.success) return 'Perintah kosong atau terlalu panjang.'
-    return runCommand(parsed.data, import.meta.env.MAIN_VITE_GEMINI_API_KEY)
+/** Only the overlay may use the microphone; every other permission request is denied. */
+function lockDownPermissions(): void {
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const mediaTypes = (details as { mediaTypes?: string[] }).mediaTypes ?? []
+    callback(
+      permission === 'media' &&
+        webContents === getOverlay()?.webContents &&
+        mediaTypes.length > 0 &&
+        mediaTypes.every((type) => type === 'audio')
+    )
   })
-
-  ipcMain.on('jarvis:hide', (event) => {
-    if (!isFromOverlay(event)) return
-    hideOverlay()
+  ses.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+    const mediaType = (details as { mediaType?: string }).mediaType
+    return (
+      permission === 'media' && webContents === getOverlay()?.webContents && mediaType === 'audio'
+    )
   })
 }
 
@@ -102,11 +57,14 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  registerIpc()
-  overlay = createOverlay()
+  lockDownPermissions()
+  registerIpc({ applyHotkey })
+  createOverlay()
+  createTray({ onOpen: showOverlay, onSettings: openSettings })
 
-  if (!globalShortcut.register(TOGGLE_HOTKEY, toggleOverlay)) {
-    console.warn(`[jarvis] failed to register hotkey ${TOGGLE_HOTKEY}; it may be in use.`)
+  const wanted = getSettings().hotkey
+  if (!applyHotkey(wanted) && wanted !== DEFAULT_HOTKEY && !applyHotkey(DEFAULT_HOTKEY)) {
+    console.warn('[jarvis] failed to register any global hotkey; use the menu bar icon.')
   }
 })
 
@@ -115,4 +73,6 @@ app.on('window-all-closed', () => {})
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  denyAllPending()
+  stopSpeaking()
 })
