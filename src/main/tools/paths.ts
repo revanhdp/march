@@ -1,6 +1,6 @@
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { basename, extname, sep } from 'node:path'
-import { expandHomePath } from './exec'
+import { expandHomePath, isSafeArg, runFile } from './exec'
 import type { ToolStore } from './types'
 
 /** Resolves either a project alias (e.g. "skripsi") or a path (absolute or "~/...") to an absolute path. */
@@ -81,4 +81,52 @@ export function isBlockedFile(path: string): boolean {
 
 export function displayName(path: string): string {
   return basename(path) || path
+}
+
+/** Path segments that never hold a project the user means (dependencies, VCS data, caches). */
+export const EXCLUDED_SEGMENTS: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  '.Trash',
+  'Library'
+])
+
+/**
+ * Finds folders whose name equals `name` (case-insensitive) inside `dirs`, using Spotlight.
+ * Only the folder name is matched, so the user never has to know the full path.
+ * Shallowest matches come first.
+ */
+export async function findFoldersByName(name: string, dirs: readonly string[]): Promise<string[]> {
+  const wanted = name.trim()
+  if (!wanted || wanted.includes('/') || !isSafeArg(wanted)) return []
+
+  const perDir = await Promise.all(
+    dirs.map(async (dir) => {
+      const expanded = expandHomePath(dir)
+      if (!expanded) return []
+      try {
+        const { stdout } = await runFile('mdfind', ['-onlyin', expanded, '-name', wanted], {
+          timeoutMs: 10_000
+        })
+        return stdout.split('\n').filter(Boolean)
+      } catch {
+        return []
+      }
+    })
+  )
+
+  const lower = wanted.toLowerCase()
+  const candidates = [...new Set(perDir.flat())].filter(
+    (p) =>
+      basename(p).toLowerCase() === lower && !p.split(sep).some((s) => EXCLUDED_SEGMENTS.has(s))
+  )
+  const folders: string[] = []
+  for (const candidate of candidates) {
+    try {
+      if ((await stat(candidate)).isDirectory()) folders.push(candidate)
+    } catch {
+      // vanished between mdfind and stat: ignore
+    }
+  }
+  return folders.sort((a, b) => a.split(sep).length - b.split(sep).length)
 }

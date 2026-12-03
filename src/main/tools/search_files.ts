@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { defineTool, ToolError } from './types'
 import { expandHomePath, isSafeArg, runFile } from './exec'
+import { EXCLUDED_SEGMENTS } from './paths'
 
 const MAX_RESULTS = 10
-const EXCLUDED_SEGMENTS = new Set(['node_modules', '.git', '.Trash', 'Library'])
 
 export const schema = z.object({
   query: z

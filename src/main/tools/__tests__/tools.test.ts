@@ -130,6 +130,52 @@ describe('open_in_editor', () => {
     expect(execCalls()).toEqual([['open', ['-a', 'Cursor', dir]]])
   })
 
+  it('finds a project folder by its bare name inside the allowed folders', async () => {
+    const project = join(dir, 'clean-porto')
+    const nested = join(project, 'porto-v3')
+    await mkdir(nested, { recursive: true })
+    setExec((file) =>
+      file === 'mdfind'
+        ? { stdout: [nested, project, join(dir, 'clean-porto.md')].join('\n') }
+        : undefined
+    )
+    const ctx = makeContext({ allowedDirs: [dir] })
+    const result = await runTool(
+      'open_in_editor',
+      { path: 'Clean-Porto', editor: 'Antigravity' },
+      ctx
+    )
+    expect(result.ok).toBe(true)
+    expect(execCalls()).toContainEqual(['open', ['-a', 'Antigravity', project]])
+    expect(execCalls()).toContainEqual(['mdfind', ['-onlyin', dir, '-name', 'Clean-Porto']])
+  })
+
+  it('asks for a full path when several folders share the name', async () => {
+    const a = join(dir, 'a', 'app')
+    const b = join(dir, 'b', 'app')
+    await mkdir(a, { recursive: true })
+    await mkdir(b, { recursive: true })
+    setExec((file) => (file === 'mdfind' ? { stdout: `${a}\n${b}` } : undefined))
+    const result = await runTool(
+      'open_in_editor',
+      { path: 'app' },
+      makeContext({ allowedDirs: [dir] })
+    )
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('2 folder')
+    expect(execCalls().some(([file]) => file === 'open')).toBe(false)
+  })
+
+  it('does not search for names that look like flags', async () => {
+    const result = await runTool(
+      'open_in_editor',
+      { path: '-n' },
+      makeContext({ allowedDirs: [dir] })
+    )
+    expect(result.ok).toBe(false)
+    expect(execCalls()).toHaveLength(0)
+  })
+
   it('falls back to VS Code and expands ~', async () => {
     const result = await runTool('open_in_editor', { path: '~' }, makeContext())
     expect(result.ok).toBe(true)
